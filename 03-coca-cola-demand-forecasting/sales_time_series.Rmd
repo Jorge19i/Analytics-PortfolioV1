@@ -1,0 +1,151 @@
+---
+title: "Problem Situation 2 - Coca-Cola sales, Guadalajara"
+date: "2023-09-10"
+output: html_document
+---
+
+Data: monthly sales 2015-2018 (course data, not included). Expects
+`data/coca_sales_monthly.csv` with columns Sales, Investment, Price and Weather.
+
+```{r setup, message=FALSE}
+library(forecast)
+library(urca)
+library(ggplot2)
+
+coca_sales <- read.csv("data/coca_sales_monthly.csv")
+coca_ts <- ts(coca_sales$Sales,
+              start = c(2015, 1),
+              end = c(2018, 12),
+              frequency = 12)
+```
+
+```{r}
+plot(coca_ts, xlab = "Year", ylab = "Sales", main = "Sales from 2015-2018")
+```
+
+```{r}
+ggseasonplot(coca_ts,
+             year.labels = TRUE,
+             year.labels.left = FALSE,
+             ylab = "Sales",
+             main = "Seasonal plot: Sales")
+```
+
+Is there seasonality here?
+
+## Step 3: Explore stationary
+
+### 3.1 KPSS test
+```{r}
+summary(ur.kpss(coca_ts))
+```
+
+## Step 4: Explore autocorrelation
+Just as correlation measures the extent of a linear relationship between two variables, autocorrelation measures the linear relationship between lagged values of a time series.
+```{r}
+#Autocorrelation
+acf(coca_ts)
+#Partial autocorrelation
+pacf(coca_ts)
+```
+What would your values of p and q be?
+
+## Step 5: Model and plot
+```{r}
+## Model 1:
+#Run model
+coca.210 <- Arima(coca_ts, order = c(2, 1, 0))
+#Summary output, important to look at estimates and the goodness of fit
+summary(coca.210)
+#Plot fitted
+plot(coca_ts)
+lines(fitted(coca.210), col = "blue")
+```
+
+## 5.2: Constant?
+```{r}
+#We have a d=1, so we have to see if the differentiated series has a non-zero average trend
+plot(coca_ts)
+```
+Do we need a constant?
+
+## Extra step: Evaluate Seasonality
+
+There does seem to be seasonality, let's do a seasonal differencing and plot.
+
+### Differentiate and plot
+```{r}
+coca.ts.1 <- diff(coca_ts, lag = 12)
+plot(coca.ts.1)
+```
+
+### Test for stationarity
+```{r}
+summary(ur.kpss(coca.ts.1))
+```
+
+### Explore autocorrelation
+```{r}
+acf(coca.ts.1)
+pacf(coca.ts.1)
+```
+
+### Final model
+```{r}
+coca.001.011 <- Arima(coca_ts, order = c(0, 0, 1),
+                      seasonal = c(0, 1, 1), include.constant = TRUE)
+coca.001.011$aic
+summary(coca.001.011)
+```
+
+## Step 6: Model diagnostic
+Let's first create a model using autoarima
+```{r}
+coca.auto <- auto.arima(coca_ts)
+```
+
+### 6.1 Residuals
+```{r}
+checkresiduals(coca.210)
+checkresiduals(coca.001.011)
+checkresiduals(coca.auto)
+```
+
+### 6.2 AIC
+```{r}
+coca.210$aic
+coca.001.011$aic
+coca.auto$aic
+```
+
+## Step 7: Make forecast
+```{r}
+# Generate forecasts (h is the number of periods to forecast)
+sales_forecast <- forecast(coca.auto, h = 12)
+print(sales_forecast)
+plot(sales_forecast)
+```
+
+## Step 8: Adding our model to a regression (ARIMAX)
+The R function Arima() will fit a ARIMAX if the argument xreg is used. Remember, if differencing is specified, then the differencing is applied to all variables in the regression model before the model is estimated.
+
+```{r}
+# exogenous variables
+exog_vars <- cbind(coca_sales$Investment, coca_sales$Price, coca_sales$Weather)
+
+# PCA to reduce them
+pca_result <- prcomp(exog_vars, center = TRUE, scale. = TRUE)
+exog_pca <- pca_result$x[, 1:3]
+
+sarimax_model <- Arima(coca_ts,
+                       order = c(1, 1, 0),
+                       seasonal = list(order = c(1, 1, 0), period = 12),
+                       xreg = exog_pca)
+
+checkresiduals(sarimax_model)
+sarimax_model$aic
+plot(coca_ts)
+lines(fitted(sarimax_model), col = "blue")
+
+summary(sarimax_model)
+```
