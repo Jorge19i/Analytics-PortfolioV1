@@ -1,0 +1,169 @@
+---
+title: "Energy production and consumption - Mexico, Canada, Brazil, Venezuela and Haiti"
+output: html_document
+---
+
+```{r setup}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+library(readr)
+library(dplyr)
+library(ggplot2)
+library(MASS)   # rlm for the regressions at the end
+
+colores_pastel <- c("#F7F7A3", "#FFB5B5", "#BEBEBE", "#B5FFB5", "#A3BEF7")
+
+SP_energy <- read_csv("data/energy_by_type.csv")
+SP_WorldE_all_energy_statistics <- read_csv("data/un_energy_statistics.csv")
+SP_World_Energy_Consumption <- read_csv("data/world_energy_consumption.csv")
+```
+
+The cleaning was done for each graph depending on what it needed.
+
+```{r}
+# quantity_footnotes is almost all NA
+SP_WorldE_all_energy_statistics <- dplyr::select(SP_WorldE_all_energy_statistics, -quantity_footnotes)
+```
+
+## Energy consumption through the years
+
+```{r}
+SP_energygraphs <- SP_energy %>% dplyr::select(Country, Energy_consumption, Year, Energy_type)
+
+# delete the total of all energy types and oil
+SP_energygraphs <- SP_energygraphs[SP_energygraphs$Energy_type != "all_energy_types", ]
+SP_energygraphs <- SP_energygraphs[SP_energygraphs$Energy_type != "petroleum_n_other_liquids", ]
+
+PS <- SP_energygraphs %>% group_by(Year, Country) %>%
+  summarise(Average = mean(Energy_consumption, na.rm = TRUE))
+
+ggplot(PS, aes(Year, Average, colour = Country)) +
+  geom_point() +
+  geom_path() +
+  labs(x = "Year", y = "Energy consumption", title = "Energy consumption through the years") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, vjust = 0.5))
+```
+
+```{r}
+ggplot(SP_energygraphs, aes(x = Energy_type, y = Energy_consumption, fill = Country)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  scale_fill_manual(values = colores_pastel) +
+  labs(x = "Energy type", y = "Energy consumption", fill = "Country",
+       title = "Type of energy consumed by country") +
+  theme_minimal()
+```
+
+## Surplus or deficit of energy production
+
+Average of the surplus or deficit of production of each type of energy since 1980, without oil.
+
+```{r}
+SPGraph <- dplyr::select(SP_energy, Country, Energy_type, Year, Energy_consumption, Energy_production)
+SPGraph <- SPGraph[SPGraph$Energy_type != "all_energy_types", ]
+SPGraph <- SPGraph[SPGraph$Energy_type != "petroleum_n_other_liquids", ]
+SPGraph <- rename(SPGraph, EnergyType = Energy_type)
+
+# energy produced - energy consumed, by year
+SPGraph <- SPGraph %>% group_by(Year, Country, EnergyType) %>%
+  summarise(SurplusOrloss = Energy_production - Energy_consumption)
+# average since 1980
+SPGraph <- SPGraph %>% group_by(Country, EnergyType) %>%
+  summarise(Average = mean(SurplusOrloss, na.rm = TRUE))
+
+ggplot(SPGraph, aes(x = Country, y = Average, fill = EnergyType)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  labs(x = "Country", y = "Surplus / deficit", fill = "Type of energy",
+       title = "Average surplus or deficit of energy production since 1980 (without oil)") +
+  theme_minimal()
+```
+
+We chose this graph because it shows which countries produce less energy than they use, so they have to buy it somewhere else and could be a market for greener alternatives.
+
+## Energy by country per year (UN energy statistics)
+
+```{r}
+n_distinct(SP_WorldE_all_energy_statistics$commodity_transaction)
+
+ggplot(SP_WorldE_all_energy_statistics, aes(x = year, y = quantity, fill = country_or_area)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  scale_fill_manual(values = colores_pastel) +
+  labs(x = "Year", y = "Quantity", fill = "Country",
+       title = "Energy by country per year (metric tons thousand)") +
+  theme_minimal()
+```
+
+## GDP and energy production
+
+```{r}
+SP_energyGDP <- SP_energy[, c("Country", "GDP", "Year", "Energy_production")]
+SP_energyGDP <- SP_energyGDP %>% group_by(Country) %>%
+  summarise(AGDP = mean(GDP, na.rm = TRUE),
+            AEnergyProduction = mean(Energy_production, na.rm = TRUE))
+
+ggplot(SP_energyGDP, aes(x = AGDP, y = AEnergyProduction, fill = Country)) +
+  geom_col() +
+  scale_fill_manual(values = colores_pastel) +
+  labs(x = "GDP", y = "Energy production", title = "Relation between GDP and energy production") +
+  theme_minimal()
+```
+
+## Oil production
+
+```{r}
+DataSet <- SP_World_Energy_Consumption
+
+ggplot(DataSet, aes(x = year, y = oil_prod_change_pct, fill = country)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  scale_fill_manual(values = c("yellow", "red", "grey", "green", "blue")) +
+  labs(x = "Year", y = "Change in oil production (%)", fill = "Country",
+       title = "Drop in oil production during the years of investment in renewables") +
+  theme_minimal()
+```
+
+## Linear regressions
+
+Robust linear regression (rlm) of energy consumption over time, projected to 2030.
+
+```{r}
+years_2030 <- data.frame(Year = 2020:2030)
+
+# Brazil
+datasB <- filter(PS, Country == "Brazil")
+ModeloPS <- rlm(Average ~ Year, data = datasB)
+summary(ModeloPS)
+prediccionesBrazil <- data.frame(Year = years_2030$Year,
+                                 Consumo = predict(ModeloPS, years_2030))
+
+ggplot(prediccionesBrazil, aes(x = Year, y = Consumo)) +
+  geom_point() +
+  geom_path() +
+  labs(x = "Year", y = "Energy consumption", title = "Estimated energy consumption in Brazil") +
+  theme_minimal()
+
+# Mexico
+datasM <- filter(PS, Country == "Mexico")
+modeloM <- rlm(Average ~ Year, data = datasM)
+summary(modeloM)
+prediccionesMexico <- data.frame(Year = years_2030$Year,
+                                 Consumo = predict(modeloM, years_2030))
+
+ggplot(prediccionesMexico, aes(x = Year, y = Consumo)) +
+  geom_point() +
+  geom_path() +
+  labs(x = "Year", y = "Energy consumption", title = "Estimated energy consumption in Mexico") +
+  theme_minimal()
+```
+
+```{r}
+# change in oil production, all 5 countries
+modeloP <- rlm(oil_prod_change_pct ~ year, data = DataSet)
+summary(modeloP)
+prediccionesP <- data.frame(year = 2020:2030,
+                            Cambio = predict(modeloP, data.frame(year = 2020:2030)))
+
+ggplot(prediccionesP, aes(x = year, y = Cambio)) +
+  geom_point() +
+  labs(x = "Year", y = "Change in oil production (%)",
+       title = "Estimated change in oil production (5 countries)") +
+  theme_minimal()
+```
